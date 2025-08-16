@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Личный Мессенджер</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        #messages {
+            border: 1px solid #ccc;
+            height: 300px;
+            overflow-y: scroll;
+            padding: 10px;
+            margin-bottom: 15px;
+            background: #f9f9f9;
+            border-radius: 5px;
+        }
+        .message {
+            margin: 8px 0;
+            padding: 8px 12px;
+            background: #e3f2fd;
+            border-radius: 8px;
+            max-width: 80%;
+        }
+        .own {
+            margin-left: auto;
+            background: #4caf50;
+            color: white;
+        }
+        .status {
+            color: #666;
+            font-style: italic;
+            font-size: 0.9em;
+        }
+        .to {
+            font-size: 0.85em;
+            color: #444;
+        }
+        input, button, select {
+            padding: 8px;
+            margin: 5px;
+            font-size: 14px;
+        }
+        input[type="text"], input[type="password"] {
+            width: 200px;
+        }
+        #auth, #messenger {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #f0f0f0;
+            border-radius: 5px;
+        }
+        #messenger {
+            display: none;
+        }
+        .error {
+            color: red;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <h1>Личный Мессенджер</h1>
+
+    <!-- Форма авторизации -->
+    <div id="auth">
+        <h3>Вход в систему</h3>
+        <div class="error" id="authError" style="display:none;"></div>
+        <input type="text" id="regName" placeholder="Имя пользователя">
+        <input type="password" id="regPassword" placeholder="Пароль">
+        <button onclick="register()">Регистрация</button>
+        <button onclick="login()">Вход</button>
+    </div>
+
+    <!-- Мессенджер (показывается после входа) -->
+    <div id="messenger">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong>Вы вошли как: <span id="currentUser"></span></strong>
+            <button onclick="logout()">Выйти</button>
+        </div>
+        
+        <div style="margin: 10px 0;">
+            <select id="recipient" disabled>
+                <option value="">Выберите собеседника...</option>
+            </select>
+        </div>
+
+        <div id="messages"></div>
+
+        <div>
+            <input type="text" id="messageInput" placeholder="Введите сообщение..." onkeypress="if(event.keyCode==13) sendMessage()">
+            <button onclick="sendMessage()">Отправить</button>
+            <button onclick="sendMessageViaAPI()">Отправить через API</button>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let isConnected = false;
+        let refreshUsersInterval = null;
+        let currentUsername = "";
+        let currentUserId = "";
+        let currentToken = "";
+
+        // Проверяем, есть ли сохранённый токен при загрузке страницы
+        window.onload = function() {
+            // const token = localStorage.getItem('token');
+            // if (token) {
+                // Можно реализовать автоматический вход по токену
+                // Пока просто показываем форму, пользователь сам залогинится
+                // Для простоты, можно автоматически вызвать connect(), если токен есть
+                 // Но лучше сначала проверить его валидность через API
+                 // Пока оставим как есть, пользователь сам нажмёт "Вход"
+            //}
+        };
+
+        function showAuthError(message) {
+            const errorDiv = document.getElementById("authError");
+            errorDiv.textContent = message;
+            errorDiv.style.display = "block";
+            setTimeout(() => { errorDiv.style.display = "none"; }, 5000); // Скрыть через 5 секунд
+        }
+
+        function register() {
+            const name = document.getElementById("regName").value.trim();
+            const password = document.getElementById("regPassword").value;
+
+            if (!name || !password) {
+                showAuthError("Заполните все поля");
+                return;
+            }
+
+            fetch('/api/v1/auth/register', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({name, password})
+            })
+            .then(async res => {
+                 const data = await res.json();
+                 if (res.ok) {
+                     alert("Регистрация успешна! Теперь войдите.");
+                     return { success: true };
+                 } else {
+                     throw new Error(data.error || "Ошибка регистрации");
+                 }
+            })
+            .catch(err => {
+                console.error("Ошибка регистрации:", err);
+                showAuthError(err.message || "Ошибка сети при регистрации");
+            });
+        }
+
+        function login() {
+            const name = document.getElementById("regName").value.trim();
+            const password = document.getElementById("regPassword").value;
+
+            if (!name || !password) {
+                showAuthError("Заполните все поля");
+                return;
+            }
+
+            fetch('/api/v1/auth/login', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({name, password})
+            })
+            .then(async res => {
+                 const data = await res.json();
+                 if (res.ok && data.token) {
+                    //localStorage.setItem('token', data.token);
+                    currentToken = data.token;
+                    currentUsername = name;
+                    showMessenger();
+                    connect();
+                    return { success: true };
+                 } else {
+                     throw new Error(data.error || "Ошибка входа");
+                 }
+            })
+            .catch(err => {
+                console.error("Ошибка входа:", err);
+                showAuthError(err.message || "Ошибка сети при входе");
+            });
+        }
+
+        function showMessenger() {
+            document.getElementById("auth").style.display = "none";
+            document.getElementById("messenger").style.display = "block";
+            document.getElementById("currentUser").textContent = currentUsername;
+            document.getElementById("authError").style.display = "none";
+        }
+
+        function logout() {
+            //localStorage.removeItem('token');
+            currentToken = "";
+            if (ws) ws.close();
+            document.getElementById("auth").style.display = "block";
+            document.getElementById("messenger").style.display = "none";
+            document.getElementById("regName").value = "";
+            document.getElementById("regPassword").value = "";
+            document.getElementById("authError").style.display = "none";
+            // Очищаем сообщения и список пользователей
+            document.getElementById("messages").innerHTML = "";
+            const select = document.getElementById("recipient");
+            select.innerHTML = '<option value="">Выберите собеседника...</option>';
+            select.disabled = true;
+        }
+
+        function connect() {
+            if (isConnected) return;
+
+            //const token = localStorage.getItem('token');
+            const token = currentToken;
+            if (!token) {
+                alert("Нет токена. Войдите заново.");
+                logout();
+                return;
+            }
+
+            ws = new WebSocket(`ws://localhost:8080/ws?token=${encodeURIComponent(token)}`);
+
+            ws.onopen = function(event) {
+                isConnected = true;
+                addMessage("✅ Вы подключились к серверу", "status");
+                enableRecipientSelection();
+                startPollingUsers();
+            };
+
+            ws.onmessage = function(event) {
+                try {
+                    const msg = JSON.parse(event.data);
+                    const isOwn = msg.sender === currentUsername;
+                    const displayName = msg.sender || "Аноним";
+
+                    let prefix = "";
+                    if (msg.recipient === "" || msg.recipient === undefined) {
+                        prefix = "📢 ";
+                    } else if (isOwn) {
+                        prefix = `➡️ `;
+                    } else {
+                        prefix = `📩 `;
+                    }
+
+                    const formatted = `<div class="to">${prefix}От: ${displayName}</div>
+                                       <div>${msg.content}</div>
+                                       <small>${new Date(msg.timestamp).toLocaleTimeString()}</small>`;
+
+                    addMessage(formatted, isOwn ? "message own" : "message");
+                } catch (e) {
+                    addMessage(event.data, "status");
+                }
+            };
+
+            ws.onclose = function(event) {
+                isConnected = false;
+                addMessage("❌ Подключение закрыто", "status");
+                disableRecipientSelection();
+                if (refreshUsersInterval) clearInterval(refreshUsersInterval);
+            };
+
+            ws.onerror = function(error) {
+                addMessage("❌ Ошибка соединения WebSocket", "status");
+                console.error("WebSocket error:", error);
+            };
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+            }
+        }
+
+        function sendMessage() {
+            if (!isConnected) {
+                alert("Сначала подключитесь к серверу!");
+                return;
+            }
+
+            const input = document.getElementById("messageInput");
+            const content = input.value.trim();
+            const select = document.getElementById("recipient");
+            const recipientId = select.value;
+
+            if (content === "" || recipientId === "") {
+                 if (recipientId === "") {
+                     alert("Выберите собеседника!");
+                 }
+                 return;
+            }
+
+            const message = {
+                sender_id: currentUsername,
+                recipient_id: recipientId,
+                content: content,
+                timestamp: new Date().toISOString()
+            };
+
+            ws.send(JSON.stringify(message));
+
+            displaySentMessage(content)
+        }
+
+        function sendMessageViaAPI() {
+            const input = document.getElementById("messageInput");
+            const content = input.value.trim();
+            const recipientId = document.getElementById("recipient").value;
+            const token = currentToken; // из предыдущего обновления
+
+            if (!content || !recipientId) {
+                alert("Выберите получателя и введите сообщение");
+                return;
+            }
+
+            fetch('/api/v1/messages/send', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    recipient_id: recipientId,
+                    content: content
+                })
+            })
+            .then(res => {
+                if (res.ok) {
+                    displaySentMessage(content)
+                } else {
+                    alert("Ошибка отправки через API");
+                }
+            })
+            .catch(err => {
+                console.error("Ошибка API:", err);
+                alert("Ошибка сети");
+            });
+        }
+
+        function addMessage(html, className) {
+            const messagesDiv = document.getElementById("messages");
+            const messageDiv = document.createElement("div");
+            messageDiv.className = className || "";
+            messageDiv.innerHTML = html;
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function displaySentMessage(content) {
+            const formatted = `<div class="to">➡️ Вы</div>
+                            <div>${content}</div>
+                            <small>${new Date().toLocaleTimeString()}</small>`;
+            addMessage(formatted, "message own");
+            
+            // Очищаем поле ввода
+            const input = document.getElementById("messageInput");
+            if (input) {
+                input.value = "";
+            }
+        }
+
+        function enableRecipientSelection() {
+            const select = document.getElementById("recipient");
+            select.disabled = false;
+            // Добавляем обработчик изменения выбора
+            select.onchange = function() {
+                if (select.value) {
+                    // TODO: Загрузить историю чата с этим пользователем
+                    console.log("Выбран собеседник:", select.value);
+                    loadChatHistory(select.value);
+                    // Очищаем текущие сообщения при смене собеседника
+                    document.getElementById("messages").innerHTML = "<div class='status'>Загрузка истории...</div>";
+                } else {
+                    document.getElementById("messages").innerHTML = "";
+                }
+            };
+        }
+
+        function disableRecipientSelection() {
+            const select = document.getElementById("recipient");
+            select.disabled = true;
+            select.innerHTML = '<option value="">Выберите собеседника...</option>';
+            // Убираем обработчик
+            select.onchange = null;
+        }
+
+        function fetchUsers() {
+            if (!isConnected) return;
+
+            //const token = localStorage.getItem('token');
+            const token = currentToken;
+            if (!token) {
+                 console.error("Нет токена для запроса /users");
+                 return;
+            }
+
+            fetch('/api/v1/users', {
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                }
+                })
+                .then(async res => {
+                 if (!res.ok) {
+                     if (res.status === 401) {
+                         throw new Error("Сессия истекла. Войдите снова.");
+                     }
+                     const errorData = await res.json();
+                     throw new Error(errorData.error || `HTTP error! status: ${res.status}`);
+                 }
+                 return res.json();
+                })
+                .then(users => {
+                    const select = document.getElementById("recipient");
+                    const oldVal = select.value;
+                    let options = '<option value="">Выберите собеседника...</option>';
+                    
+                    users.forEach(user => {
+                        if (user.name !== currentUsername) {
+                            const selected = user.id === oldVal ? 'selected' : '';
+                            options += `<option value="${user.id}" ${selected}>${user.name}</option>`;
+                        }
+                    });
+
+                    select.innerHTML = options;
+                })
+                .catch(err => {
+                    console.error("Ошибка загрузки пользователей:", err);
+                    addMessage(`❌ Ошибка загрузки пользователей: ${err.message}`, "status");
+                    // Дополнительно: можно проверить, если 401 — выйти
+                    if (err.message.includes('Сессия истекла')) {
+                        logout();
+                    }
+                });
+                
+        }
+
+        function startPollingUsers() {
+            fetchUsers(); // сразу загрузить
+            refreshUsersInterval = setInterval(fetchUsers, 3000); // каждые 3 сек
+        }
+
+        // Функция-заглушка для загрузки истории
+        function loadChatHistory(otherUserId) {
+            //const token = localStorage.getItem('token');
+            const token = currentToken;
+            if (!token) {
+                console.error("Нет токена для запроса истории");
+                addMessage("❌ Ошибка: Нет токена для загрузки истории", "status");
+                return;
+            }
+
+             // Отправляем запрос на API
+            fetch(`/api/v1/messages/history?with=${encodeURIComponent(otherUserId)}`, {
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                }
+             })
+            .then(async res => {
+                if (!res.ok) {
+                    if (res.status === 401) {
+                        throw new Error("Сессия истекла.");
+                    }
+                    const errorData = await res.json();
+                    throw new Error(errorData.error || `HTTP error! status: ${res.status}`);
+                }
+                return res.json();
+             })
+            .then(messages => {
+                if (!Array.isArray(messages)) {
+                    console.error("Ожидался массив сообщений, но получен:", messages);
+                    messages = [];
+                }
+                console.log("История загружена:", messages);
+                // Очищаем чат
+                document.getElementById("messages").innerHTML = "";
+                if (messages.length === 0) {
+                    addMessage("Нет истории сообщений с этим пользователем.", "status");
+                } else {
+                    // Добавляем историю (предполагаем, что messages - это массив объектов)
+                    messages.forEach(msg => {
+                        // msg.sender_id, msg.recipient_id, msg.content, msg.timestamp
+                        const isOwn = msg.sender_id === getCurrentUserId(); // Нужно реализовать getCurrentUserId()
+                        const formatted = `<div class="${isOwn ? 'message own' : 'message'}">
+                                            <div class="to">${isOwn ? '➡️' : '📩'} ${msg.content}</div>
+                                            <small>${new Date(msg.timestamp).toLocaleTimeString()}</small>
+                                            </div>`;
+                        addMessage(formatted, ""); // Класс уже внутри html
+                       });
+                  }
+             })
+            .catch(err => {
+                console.error("Ошибка загрузки истории:", err);
+                document.getElementById("messages").innerHTML = ""; // Очищаем статус "Загрузка..."
+                addMessage(`❌ Ошибка загрузки истории: ${err.message}`, "status");
+                if (err.message.includes('Сессия истекла')) {
+                    logout();
+                }
+            });
+        }
+
+        // Вспомогательная функция для получения текущего UserID
+        // Пока возвращает заглушку, так как мы не передаём его из login()
+        // В будущем можно расширить
+        function getCurrentUserId() {
+            // TODO: Получать реальный ID из токена или после логина
+            return "current-user-id-placeholder";
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Базы данных
+*.db
+*.sqlite
+*.sqlite3
+
+# Конфиги, которые могут содержать секреты
+config.yaml
+.env
+
+# Исполняемые файлы
+messenger
+messenger.exe
+
+# IDE
+.vscode/
+.idea/
+
+# Логи
+*.log
+
+# Временные файлы ОС
+.DS_Store
+Thumbs.db
